@@ -1,0 +1,183 @@
+package com.cavescrapes.fscore.luggage.entity;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
+import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
+@Entity
+@Table(name = "luggage_assignments")
+public class LuggageAssignment {
+
+    public enum LegType {
+        PICKUP,
+        LAUNDRY_DROPOFF,
+        LAUNDRY_PICKUP,
+        DELIVERY
+    }
+
+    public enum AssignmentStatus {
+        ASSIGNED,
+        ACCEPTED,
+        IN_PROGRESS,
+        COMPLETED,
+        REASSIGNED,
+        CANCELLED
+    }
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private long version;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "luggage_id", nullable = false)
+    private Luggage luggage;
+
+    @Column(name = "guardian_id", nullable = false)
+    private UUID guardianId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "leg_type", nullable = false, length = 32)
+    private LegType legType;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 32)
+    private AssignmentStatus status;
+
+    @Column(name = "assigned_at", nullable = false)
+    private Instant assignedAt;
+
+    @Column(name = "accepted_at")
+    private Instant acceptedAt;
+
+    @Column(name = "actual_pickup_time")
+    private Instant actualPickupTime;
+
+    @Column(name = "completed_at")
+    private Instant completedAt;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "current_location_ref", columnDefinition = "jsonb")
+    private Map<String, Object> currentLocationRef;
+
+    @Column(name = "last_updated_at", nullable = false)
+    private Instant lastUpdatedAt;
+
+    protected LuggageAssignment() {
+    }
+
+    public LuggageAssignment(
+            Luggage luggage,
+            UUID guardianId,
+            LegType legType,
+            AssignmentStatus status,
+            Instant assignedAt,
+            Instant acceptedAt,
+            Instant completedAt,
+            Map<String, Object> currentLocationRef
+    ) {
+        this.luggage = Objects.requireNonNull(luggage, "luggage must not be null");
+        this.guardianId = Objects.requireNonNull(guardianId, "guardianId must not be null");
+        this.legType = Objects.requireNonNull(legType, "legType must not be null");
+        this.status = Objects.requireNonNull(status, "status must not be null");
+        this.assignedAt = assignedAt;
+        this.acceptedAt = acceptedAt;
+        this.completedAt = completedAt;
+        setCurrentLocationRef(currentLocationRef);
+    }
+
+    @PrePersist
+    protected void onCreate() {
+        Instant now = Instant.now();
+        if (assignedAt == null) {
+            assignedAt = now;
+        }
+        lastUpdatedAt = now;
+    }
+
+    @PreUpdate
+    protected void onUpdate() {
+        lastUpdatedAt = Instant.now();
+    }
+
+    public void setCurrentLocationRef(Map<String, Object> currentLocationRef) {
+        this.currentLocationRef = currentLocationRef == null
+                ? null
+                : new LinkedHashMap<>(currentLocationRef);
+    }
+
+    public UUID getId() {
+        return id;
+    }
+
+    public long getVersion() {
+        return version;
+    }
+
+    public Luggage getLuggage() {
+        return luggage;
+    }
+
+    public UUID getGuardianId() {
+        return guardianId;
+    }
+
+    public LegType getLegType() {
+        return legType;
+    }
+
+    public AssignmentStatus getStatus() {
+        return status;
+    }
+
+    public Instant getAssignedAt() {
+        return assignedAt;
+    }
+
+    public Instant getAcceptedAt() {
+        return acceptedAt;
+    }
+
+    public Instant getActualPickupTime() {
+        return actualPickupTime;
+    }
+
+    public void recordActualPickupTime(Instant actualPickupTime) {
+        this.actualPickupTime = Objects.requireNonNull(
+                actualPickupTime, "actualPickupTime must not be null");
+    }
+
+    public Instant getCompletedAt() {
+        return completedAt;
+    }
+
+    public Map<String, Object> getCurrentLocationRef() {
+        return currentLocationRef == null ? null : Map.copyOf(currentLocationRef);
+    }
+
+    public Instant getLastUpdatedAt() {
+        return lastUpdatedAt;
+    }
+}

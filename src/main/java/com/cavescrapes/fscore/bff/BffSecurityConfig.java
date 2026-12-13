@@ -64,7 +64,8 @@ public class BffSecurityConfig {
                         .permitAll()
                         .requestMatchers(HttpMethod.POST,
                                 "/api/customer/register", "/api/customer/refresh", "/api/customer/logout",
-                                "/api/v1/customer/register", "/api/v1/customer/refresh", "/api/v1/customer/logout")
+                                "/api/v1/customer/register", "/api/v1/customer/refresh",
+                                "/api/v1/customer/logout", "/api/v1/customer/bookings")
                         .permitAll()
                         .requestMatchers("/actuator/health", "/actuator/info")
                         .permitAll()
