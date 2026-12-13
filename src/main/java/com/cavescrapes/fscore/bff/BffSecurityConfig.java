@@ -61,6 +61,9 @@ public class BffSecurityConfig {
                                 "/api/guardian/login", "/api/guardian/me", "/api/guardian/profile",
                                 "/api/v1/guardian/login", "/api/v1/guardian/me", "/api/v1/guardian/profile")
                         .permitAll()
+                        .requestMatchers(HttpMethod.GET,
+                                "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**")
+                        .permitAll()
                         .requestMatchers(HttpMethod.PATCH,
                                 "/api/customer/profile", "/api/v1/customer/profile",
                                 "/api/guardian/profile", "/api/v1/guardian/profile")
