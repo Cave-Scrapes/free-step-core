@@ -15,6 +15,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -296,6 +297,80 @@ public class CustomerAuthController {
                 ));
     }
 
+    @GetMapping("/profile")
+    public ResponseEntity<CustomerProfileResponse> profile(HttpServletRequest request) {
+        return customerProfile(request, null);
+    }
+
+    @PatchMapping("/profile")
+    public ResponseEntity<CustomerProfileResponse> updateProfile(
+            @RequestBody CustomerProfileUpdateRequest update,
+            HttpServletRequest request
+    ) {
+        if (update.email() != null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Email is read-only");
+        }
+        if (update.displayName() == null && update.phoneNumber() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "At least one profile field is required");
+        }
+        return customerProfile(request, update);
+    }
+
+    private ResponseEntity<CustomerProfileResponse> customerProfile(
+            HttpServletRequest request,
+            CustomerProfileUpdateRequest update
+    ) {
+        String sessionId = findSessionId(request);
+        if (sessionId == null) {
+            return unauthorizedProfileAndClear(null);
+        }
+        BffSessionStore.BffSession session = bffSessionStore.find(sessionId).orElse(null);
+        if (session == null) {
+            return unauthorizedProfileAndClear(sessionId);
+        }
+
+        BastionAuthClient.UserProfile profile;
+        try {
+            profile = update == null
+                    ? bastionAuthClient.profile(session.accessToken())
+                    : bastionAuthClient.updateProfile(
+                            session.accessToken(),
+                            update.displayName(),
+                            update.phoneNumber());
+        } catch (ResponseStatusException ex) {
+            if (ex.getStatusCode() == HttpStatus.UNAUTHORIZED) {
+                return unauthorizedProfileAndClear(sessionId);
+            }
+            throw ex;
+        } catch (RestClientException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Bastion profile request failed", ex);
+        }
+
+        if (profile.roles().stream().noneMatch(role -> "CUSTOMER".equalsIgnoreCase(role))) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .header(HttpHeaders.SET_COOKIE, sessionCookie(sessionId).toString())
+                    .cacheControl(CacheControl.noStore())
+                    .build();
+        }
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, sessionCookie(sessionId).toString())
+                .cacheControl(CacheControl.noStore())
+                .body(new CustomerProfileResponse(
+                        profile.subjectId(),
+                        profile.displayName(),
+                        profile.email(),
+                        profile.phoneNumber()
+                ));
+    }
+
+    private ResponseEntity<CustomerProfileResponse> unauthorizedProfileAndClear(String sessionId) {
+        bffSessionStore.invalidate(sessionId);
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .header(HttpHeaders.SET_COOKIE, clearSessionCookie().toString())
+                .cacheControl(CacheControl.noStore())
+                .build();
+    }
+
     private ResponseEntity<Void> unauthorizedAndClear(String sessionId) {
         bffSessionStore.invalidate(sessionId);
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
@@ -355,6 +430,21 @@ public class CustomerAuthController {
             String tenantId,
             String appId,
             java.util.List<String> roles
+    ) {
+    }
+
+    public record CustomerProfileUpdateRequest(
+            String displayName,
+            String phoneNumber,
+            String email
+    ) {
+    }
+
+    public record CustomerProfileResponse(
+            String subjectId,
+            String displayName,
+            String email,
+            String phoneNumber
     ) {
     }
 

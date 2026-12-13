@@ -8,6 +8,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -83,6 +84,25 @@ public class BastionAuthClient {
                 .body(CustomerClaims.class)));
     }
 
+    public UserProfile profile(String accessToken) {
+        return execute(() -> required(restClient.get()
+                .uri(authApiUri + "/profile")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                .retrieve()
+                .body(UserProfile.class)));
+    }
+
+    public UserProfile updateProfile(String accessToken, String displayName, String phoneNumber) {
+        ProfileUpdateRequest request = new ProfileUpdateRequest(displayName, phoneNumber);
+        return execute(() -> required(restClient.method(HttpMethod.PATCH)
+                .uri(authApiUri + "/profile")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(request)
+                .retrieve()
+                .body(UserProfile.class)));
+    }
+
     private <T> T execute(Supplier<T> request) {
         try {
             return request.get();
@@ -90,6 +110,7 @@ public class BastionAuthClient {
             int status = ex.getStatusCode().value();
             if (status == HttpStatus.BAD_REQUEST.value()
                     || status == HttpStatus.CONFLICT.value()
+                    || status == HttpStatus.NOT_FOUND.value()
                     || status == HttpStatus.UNAUTHORIZED.value()
                     || status == HttpStatus.FORBIDDEN.value()) {
                 throw new ResponseStatusException(ex.getStatusCode(), "Bastion rejected the request", ex);
@@ -147,6 +168,23 @@ public class BastionAuthClient {
 
     public record CustomerClaims(String subjectId, String tenantId, String appId, List<String> roles) {
         public CustomerClaims {
+            roles = roles == null ? List.of() : List.copyOf(roles);
+        }
+    }
+
+    private record ProfileUpdateRequest(String displayName, String phoneNumber) {
+    }
+
+    public record UserProfile(
+            String subjectId,
+            String tenantId,
+            String appId,
+            List<String> roles,
+            String displayName,
+            String email,
+            String phoneNumber
+    ) {
+        public UserProfile {
             roles = roles == null ? List.of() : List.copyOf(roles);
         }
     }

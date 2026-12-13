@@ -55,7 +55,12 @@ public class BffSecurityConfig {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(HttpMethod.GET,
                                 "/api/customer/login", "/api/customer/callback", "/api/customer/me",
-                                "/api/v1/customer/login", "/api/v1/customer/callback", "/api/v1/customer/me")
+                                "/api/customer/profile",
+                                "/api/v1/customer/login", "/api/v1/customer/callback", "/api/v1/customer/me",
+                                "/api/v1/customer/profile")
+                        .permitAll()
+                        .requestMatchers(HttpMethod.PATCH,
+                                "/api/customer/profile", "/api/v1/customer/profile")
                         .permitAll()
                         .requestMatchers(HttpMethod.POST,
                                 "/api/customer/register", "/api/customer/refresh", "/api/customer/logout",
