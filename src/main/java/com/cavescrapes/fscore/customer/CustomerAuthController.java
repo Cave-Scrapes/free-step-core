@@ -44,6 +44,7 @@ public class CustomerAuthController {
 
     private final BastionOAuthClient bastionOAuthClient;
     private final BastionAuthClient bastionAuthClient;
+    private final CustomerService customerService;
     private final BffSessionStore bffSessionStore;
     private final String successRedirectUri;
     private final String bffCookieSameSite;
@@ -52,6 +53,7 @@ public class CustomerAuthController {
     public CustomerAuthController(
             BastionOAuthClient bastionOAuthClient,
             BastionAuthClient bastionAuthClient,
+            CustomerService customerService,
             BffSessionStore bffSessionStore,
             @Value("${customer.bff.login-success-redirect-uri}") String successRedirectUri,
             @Value("${customer.bff.cookie.same-site:Strict}") String bffCookieSameSite
@@ -59,6 +61,7 @@ public class CustomerAuthController {
         this.bastionOAuthClient = Objects.requireNonNull(
                 bastionOAuthClient, "bastionOAuthClient must not be null");
         this.bastionAuthClient = Objects.requireNonNull(bastionAuthClient, "bastionAuthClient must not be null");
+        this.customerService = Objects.requireNonNull(customerService, "customerService must not be null");
         this.bffSessionStore = Objects.requireNonNull(bffSessionStore, "bffSessionStore must not be null");
         if (successRedirectUri == null || successRedirectUri.isBlank()) {
             throw new IllegalArgumentException("login-success-redirect-uri must not be blank");
@@ -164,16 +167,10 @@ public class CustomerAuthController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Email and password are required");
         }
 
-        BastionAuthClient.RegistrationResponse registration;
-        try {
-            registration = bastionAuthClient.registerCustomer(
-                    registrationRequest.email(),
-                    registrationRequest.password(),
-                    registrationRequest.displayName()
-            );
-        } catch (RestClientException ex) {
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Bastion registration failed", ex);
-        }
+        BastionAuthClient.RegistrationResponse registration = customerService.register(
+                registrationRequest.email(),
+                registrationRequest.password(),
+                registrationRequest.displayName());
 
         String sessionId = bffSessionStore.create(
                 registration.accessToken(),
@@ -264,9 +261,9 @@ public class CustomerAuthController {
                     .build();
         }
 
-        BastionAuthClient.CustomerClaims claims;
+        BastionAuthClient.UserClaims claims;
         try {
-            claims = bastionAuthClient.currentUser(session.accessToken());
+            claims = customerService.currentUser(session.accessToken());
         } catch (ResponseStatusException ex) {
             if (ex.getStatusCode() == HttpStatus.UNAUTHORIZED) {
                 bffSessionStore.invalidate(sessionId);
@@ -275,17 +272,17 @@ public class CustomerAuthController {
                         .cacheControl(CacheControl.noStore())
                         .build();
             }
+            if (ex.getStatusCode() == HttpStatus.FORBIDDEN) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .header(HttpHeaders.SET_COOKIE, sessionCookie(sessionId).toString())
+                        .cacheControl(CacheControl.noStore())
+                        .build();
+            }
             throw ex;
         } catch (RestClientException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Bastion identity validation failed", ex);
         }
 
-        if (claims.roles().stream().noneMatch(role -> "CUSTOMER".equalsIgnoreCase(role))) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                    .header(HttpHeaders.SET_COOKIE, sessionCookie(sessionId).toString())
-                    .cacheControl(CacheControl.noStore())
-                    .build();
-        }
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, sessionCookie(sessionId).toString())
                 .cacheControl(CacheControl.noStore())
@@ -332,8 +329,8 @@ public class CustomerAuthController {
         BastionAuthClient.UserProfile profile;
         try {
             profile = update == null
-                    ? bastionAuthClient.profile(session.accessToken())
-                    : bastionAuthClient.updateProfile(
+                    ? customerService.profile(session.accessToken())
+                    : customerService.updateProfile(
                             session.accessToken(),
                             update.displayName(),
                             update.phoneNumber());
@@ -341,17 +338,17 @@ public class CustomerAuthController {
             if (ex.getStatusCode() == HttpStatus.UNAUTHORIZED) {
                 return unauthorizedProfileAndClear(sessionId);
             }
+            if (ex.getStatusCode() == HttpStatus.FORBIDDEN) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .header(HttpHeaders.SET_COOKIE, sessionCookie(sessionId).toString())
+                        .cacheControl(CacheControl.noStore())
+                        .build();
+            }
             throw ex;
         } catch (RestClientException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Bastion profile request failed", ex);
         }
 
-        if (profile.roles().stream().noneMatch(role -> "CUSTOMER".equalsIgnoreCase(role))) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                    .header(HttpHeaders.SET_COOKIE, sessionCookie(sessionId).toString())
-                    .cacheControl(CacheControl.noStore())
-                    .build();
-        }
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, sessionCookie(sessionId).toString())
                 .cacheControl(CacheControl.noStore())

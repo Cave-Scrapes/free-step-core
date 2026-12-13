@@ -9,14 +9,13 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.client.RestClientException;
 import org.springframework.web.server.ResponseStatusException;
 
-import com.cavescrapes.fscore.bff.BastionAuthClient;
 import com.cavescrapes.fscore.bff.BffSessionStore;
 import com.cavescrapes.fscore.booking.api.dto.CreateBookingRequest;
 import com.cavescrapes.fscore.booking.api.dto.CreateBookingResponse;
 import com.cavescrapes.fscore.booking.application.BookingService;
+import com.cavescrapes.fscore.customer.CustomerService;
 
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
@@ -29,16 +28,16 @@ public class BookingController {
 
     private final BookingService bookingService;
     private final BffSessionStore bffSessionStore;
-    private final BastionAuthClient bastionAuthClient;
+    private final CustomerService customerService;
 
     public BookingController(
             BookingService bookingService,
             BffSessionStore bffSessionStore,
-            BastionAuthClient bastionAuthClient
+            CustomerService customerService
     ) {
         this.bookingService = Objects.requireNonNull(bookingService, "bookingService must not be null");
         this.bffSessionStore = Objects.requireNonNull(bffSessionStore, "bffSessionStore must not be null");
-        this.bastionAuthClient = Objects.requireNonNull(bastionAuthClient, "bastionAuthClient must not be null");
+        this.customerService = Objects.requireNonNull(customerService, "customerService must not be null");
     }
 
     @PostMapping
@@ -65,22 +64,7 @@ public class BookingController {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.UNAUTHORIZED, "Customer session is invalid or expired"));
 
-        BastionAuthClient.UserProfile profile;
-        try {
-            profile = bastionAuthClient.profile(session.accessToken());
-        } catch (ResponseStatusException ex) {
-            throw ex;
-        } catch (RestClientException ex) {
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Bastion identity validation failed", ex);
-        }
-        if (profile.roles().stream().noneMatch(role -> "CUSTOMER".equalsIgnoreCase(role))) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Customer role is required");
-        }
-        try {
-            return UUID.fromString(profile.subjectId());
-        } catch (IllegalArgumentException ex) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid customer subject", ex);
-        }
+        return customerService.customerId(session.accessToken());
     }
 
     private String findSessionId(HttpServletRequest request) {

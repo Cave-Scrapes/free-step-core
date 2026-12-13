@@ -1,35 +1,62 @@
 package com.cavescrapes.fscore.booking.application;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.cavescrapes.fscore.booking.api.dto.CreateBookingRequest;
 import com.cavescrapes.fscore.booking.api.dto.CreateBookingResponse;
+import com.cavescrapes.fscore.booking.api.dto.BookingAcceptedResponse;
+import com.cavescrapes.fscore.booking.api.dto.PickupAssignmentResponse;
 import com.cavescrapes.fscore.luggage.entity.Luggage;
+import com.cavescrapes.fscore.luggage.entity.LuggageAssignment;
+import com.cavescrapes.fscore.luggage.entity.LuggageAssignment.AssignmentStatus;
+import com.cavescrapes.fscore.luggage.entity.LuggageAssignment.LegType;
 import com.cavescrapes.fscore.luggage.entity.LuggagePiece;
+import com.cavescrapes.fscore.luggage.repository.LuggageAssignmentRepository;
 import com.cavescrapes.fscore.luggage.repository.LuggagePieceRepository;
 import com.cavescrapes.fscore.luggage.repository.LuggageRepository;
+import com.cavescrapes.fscore.guardian.application.GuardianService;
 
 @Service
 public class BookingService {
 
+    private static final List<AssignmentStatus> ACTIVE_PICKUP_STATUSES = List.of(
+            AssignmentStatus.ASSIGNED,
+            AssignmentStatus.ACCEPTED,
+            AssignmentStatus.IN_PROGRESS
+    );
+
     private final LuggageRepository luggageRepository;
     private final LuggagePieceRepository luggagePieceRepository;
+    private final LuggageAssignmentRepository luggageAssignmentRepository;
+    private final GuardianService guardianService;
+    private final Clock clock;
 
     public BookingService(
             LuggageRepository luggageRepository,
-            LuggagePieceRepository luggagePieceRepository
+            LuggagePieceRepository luggagePieceRepository,
+            LuggageAssignmentRepository luggageAssignmentRepository,
+            GuardianService guardianService,
+            Clock clock
     ) {
         this.luggageRepository = Objects.requireNonNull(luggageRepository, "luggageRepository must not be null");
         this.luggagePieceRepository = Objects.requireNonNull(
                 luggagePieceRepository, "luggagePieceRepository must not be null");
+        this.luggageAssignmentRepository = Objects.requireNonNull(
+                luggageAssignmentRepository, "luggageAssignmentRepository must not be null");
+        this.guardianService = Objects.requireNonNull(guardianService, "guardianService must not be null");
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
     @Transactional
@@ -83,6 +110,124 @@ public class BookingService {
                 luggage.getPieceCount(),
                 luggage.getEstimatedTotalKg(),
                 luggage.getCreatedAt()
+        );
+    }
+
+    // TODO: Notify the assigned Guardian once a new dispatcher assignment commits.
+    @Transactional
+    public PickupAssignmentResponse assignPickup(UUID luggageId, UUID guardianId) {
+        Objects.requireNonNull(guardianId, "guardianId must not be null");
+        Luggage luggage = lockLuggage(luggageId);
+        guardianService.requireApprovedGuardian(guardianId.toString());
+
+        List<LuggageAssignment> activeAssignments = activePickupAssignments(luggageId);
+        if (activeAssignments.size() > 1) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Multiple active pickup assignments already exist");
+        }
+        if (!activeAssignments.isEmpty()) {
+            LuggageAssignment existing = activeAssignments.get(0);
+            if (guardianId.equals(existing.getGuardianId())) {
+                return toPickupAssignmentResponse(existing);
+            }
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Pickup booking is already assigned to another Guardian");
+        }
+        ensurePickupNotCompleted(luggageId);
+
+        Instant now = Instant.now(clock);
+        LuggageAssignment assignment = luggageAssignmentRepository.save(new LuggageAssignment(
+                luggage,
+                guardianId,
+                LegType.PICKUP,
+                AssignmentStatus.ASSIGNED,
+                now,
+                null,
+                null,
+                null
+        ));
+        return toPickupAssignmentResponse(assignment);
+    }
+
+    // TODO: Notify the booking customer once pickup is accepted; send only after commit.
+    @Transactional
+    public BookingAcceptedResponse acceptPickup(UUID luggageId, UUID guardianId) {
+        Objects.requireNonNull(guardianId, "guardianId must not be null");
+        Luggage luggage = lockLuggage(luggageId);
+        guardianService.requireApprovedGuardian(guardianId.toString());
+
+        List<LuggageAssignment> activeAssignments = activePickupAssignments(luggageId);
+        if (activeAssignments.size() > 1) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Multiple active pickup assignments already exist");
+        }
+        if (activeAssignments.isEmpty()) {
+            ensurePickupNotCompleted(luggageId);
+            Instant now = Instant.now(clock);
+            LuggageAssignment assignment = luggageAssignmentRepository.save(new LuggageAssignment(
+                    luggage,
+                    guardianId,
+                    LegType.PICKUP,
+                    AssignmentStatus.ACCEPTED,
+                    now,
+                    now,
+                    null,
+                    null
+            ));
+            return toBookingAcceptedResponse(assignment);
+        }
+
+        LuggageAssignment assignment = activeAssignments.get(0);
+        if (!guardianId.equals(assignment.getGuardianId())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Pickup booking is already assigned to another Guardian");
+        }
+        if (assignment.getStatus() == AssignmentStatus.ASSIGNED) {
+            assignment.accept(Instant.now(clock));
+            assignment = luggageAssignmentRepository.save(assignment);
+        }
+        return toBookingAcceptedResponse(assignment);
+    }
+
+    private Luggage lockLuggage(UUID luggageId) {
+        Objects.requireNonNull(luggageId, "luggageId must not be null");
+        return luggageRepository.findByIdForUpdate(luggageId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Luggage booking not found"));
+    }
+
+    private List<LuggageAssignment> activePickupAssignments(UUID luggageId) {
+        return luggageAssignmentRepository.findAllByLuggage_IdAndLegTypeAndStatusIn(
+                luggageId, LegType.PICKUP, ACTIVE_PICKUP_STATUSES);
+    }
+
+    private void ensurePickupNotCompleted(UUID luggageId) {
+        if (luggageAssignmentRepository.existsByLuggage_IdAndLegTypeAndStatus(
+                luggageId, LegType.PICKUP, AssignmentStatus.COMPLETED)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Pickup booking is already completed");
+        }
+    }
+
+    private PickupAssignmentResponse toPickupAssignmentResponse(LuggageAssignment assignment) {
+        return new PickupAssignmentResponse(
+                assignment.getId(),
+                assignment.getLuggage().getId(),
+                assignment.getGuardianId(),
+                assignment.getLegType(),
+                assignment.getStatus(),
+                assignment.getAssignedAt(),
+                assignment.getAcceptedAt()
+        );
+    }
+
+    private BookingAcceptedResponse toBookingAcceptedResponse(LuggageAssignment assignment) {
+        return new BookingAcceptedResponse(
+                assignment.getId(),
+                assignment.getLuggage().getId(),
+                assignment.getGuardianId(),
+                assignment.getLegType(),
+                assignment.getStatus(),
+                assignment.getAssignedAt(),
+                assignment.getAcceptedAt()
         );
     }
 

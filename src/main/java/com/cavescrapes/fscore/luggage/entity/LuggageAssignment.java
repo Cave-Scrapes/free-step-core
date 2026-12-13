@@ -152,6 +152,14 @@ public class LuggageAssignment {
         return status;
     }
 
+    public void accept(Instant acceptedAt) {
+        if (status != AssignmentStatus.ASSIGNED) {
+            throw new IllegalStateException("Only an assigned leg can be accepted");
+        }
+        this.status = AssignmentStatus.ACCEPTED;
+        this.acceptedAt = Objects.requireNonNull(acceptedAt, "acceptedAt must not be null");
+    }
+
     public Instant getAssignedAt() {
         return assignedAt;
     }

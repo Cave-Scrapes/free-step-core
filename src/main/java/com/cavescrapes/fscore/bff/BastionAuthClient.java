@@ -40,14 +40,14 @@ public class BastionAuthClient {
         this.appId = requireNonBlank(appId, "appId");
     }
 
-    public RegistrationResponse registerCustomer(String email, String password, String displayName) {
+    public RegistrationResponse registerUser(String email, String password, String displayName) {
         if (clientSecret.isBlank()) {
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE, "Bastion OAuth client secret is not configured");
         }
-        CustomerRegistrationRequest request = new CustomerRegistrationRequest(email, password, displayName);
+        UserRegistrationRequest request = new UserRegistrationRequest(email, password, displayName);
         return execute(() -> required(restClient.post()
-                .uri(authApiUri + "/register/customer")
+                .uri(authApiUri + "/register")
                 .headers(headers -> headers.setBasicAuth(clientId, clientSecret, StandardCharsets.UTF_8))
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(request)
@@ -76,12 +76,12 @@ public class BastionAuthClient {
         return response.revoked();
     }
 
-    public CustomerClaims currentUser(String accessToken) {
+    public UserClaims currentUser(String accessToken) {
         return execute(() -> required(restClient.get()
                 .uri(authApiUri + "/me")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
                 .retrieve()
-                .body(CustomerClaims.class)));
+                .body(UserClaims.class)));
     }
 
     public UserProfile profile(String accessToken) {
@@ -135,7 +135,7 @@ public class BastionAuthClient {
         return normalized;
     }
 
-    public record CustomerRegistrationRequest(String email, String password, String displayName) {
+    public record UserRegistrationRequest(String email, String password, String displayName) {
     }
 
     public record RegistrationResponse(
@@ -166,8 +166,8 @@ public class BastionAuthClient {
     private record RevokeResponse(boolean revoked, Instant revokedAt) {
     }
 
-    public record CustomerClaims(String subjectId, String tenantId, String appId, List<String> roles) {
-        public CustomerClaims {
+    public record UserClaims(String subjectId, String tenantId, String appId, List<String> roles) {
+        public UserClaims {
             roles = roles == null ? List.of() : List.copyOf(roles);
         }
     }
